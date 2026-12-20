@@ -231,7 +231,7 @@ def run_sandbox_verification(
                     error_reason="test_apply_failed",
                 )
 
-        cmd = ["pytest", "-v", "--tb=short"] + (pytest_args or [])
+        cmd = ["python", "-m", "pytest", "-v", "--tb=short"] + (pytest_args or [])
         if cfg.sandbox_use_local_fallback:
             logger.warning("Running sandbox verification via local subprocess fallback (Docker disabled)")
             return _run_local_subprocess(workspace_copy, cfg, cmd)
