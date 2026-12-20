@@ -11,13 +11,16 @@ fix_unified_diff and regression_test_diff via `git apply --whitespace=nowarn`, a
 
 from __future__ import annotations
 
+import io
 import logging
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 from app.config import Settings, get_settings
 from app.diff_utils import validate_unified_diff
@@ -59,6 +62,21 @@ def _ensure_git_repo(workspace_dir: Path) -> None:
         subprocess.run(["git", "init", "-q"], cwd=str(workspace_dir), check=True, timeout=10)
 
 
+def _build_workspace_tar(workspace_dir: Path) -> bytes:
+    """Pack workspace_dir contents into an in-memory tar archive for Docker put_archive.
+
+    Using put_archive avoids host-path bind-mount mismatches when ai-worker itself runs
+    inside a container (Docker-out-of-Docker via /var/run/docker.sock).
+    """
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for item in workspace_dir.rglob("*"):
+            arcname = item.relative_to(workspace_dir).as_posix()
+            tar.add(str(item), arcname=arcname, recursive=False)
+    buf.seek(0)
+    return buf.read()
+
+
 def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) -> SandboxResult:
     import docker
     from docker.errors import APIError, DockerException, ImageNotFound
@@ -66,15 +84,20 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
 
     client = docker.from_env()
     container = None
+    volume = None
     start = time.monotonic()
 
     try:
-        # Ensure writable /app bind mount while keeping rootfs read-only.
-        container = client.containers.run(
+        # Use an ephemeral named volume + put_archive so /app is the only writable mount
+        # and execution works identically on host, Linux CI, macOS, and Windows Docker Desktop.
+        volume_name = f"autosre-sbx-{uuid4().hex[:12]}"
+        volume = client.volumes.create(name=volume_name)
+
+        container = client.containers.create(
             image=settings.sandbox_image,
             command=command,
             working_dir="/app",
-            volumes={str(workspace_dir.resolve()): {"bind": "/app", "mode": "rw"}},
+            volumes={volume_name: {"bind": "/app", "mode": "rw"}},
             network_mode="none",
             mem_limit=settings.sandbox_mem_limit,
             nano_cpus=settings.sandbox_nano_cpus,
@@ -82,10 +105,12 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
             tmpfs={"/tmp": "rw,noexec,nosuid,size=64m"},
             cap_drop=["ALL"],
             security_opt=["no-new-privileges"],
-            detach=True,
-            stdout=True,
-            stderr=True,
+            environment={"PYTHONDONTWRITEBYTECODE": "1"},
         )
+
+        tar_bytes = _build_workspace_tar(workspace_dir)
+        container.put_archive("/app", tar_bytes)
+        container.start()
 
         try:
             wait_result = container.wait(timeout=settings.sandbox_timeout_seconds)
@@ -140,6 +165,11 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
         if container is not None:
             try:
                 container.remove(force=True)
+            except Exception:
+                pass
+        if volume is not None:
+            try:
+                volume.remove(force=True)
             except Exception:
                 pass
 
@@ -231,7 +261,7 @@ def run_sandbox_verification(
                     error_reason="test_apply_failed",
                 )
 
-        cmd = ["python", "-m", "pytest", "-v", "--tb=short"] + (pytest_args or [])
+        cmd = ["python", "-m", "pytest", "-v", "--tb=short", "-o", "cache_dir=/tmp/pytest_cache"] + (pytest_args or [])
         if cfg.sandbox_use_local_fallback:
             logger.warning("Running sandbox verification via local subprocess fallback (Docker disabled)")
             return _run_local_subprocess(workspace_copy, cfg, cmd)
