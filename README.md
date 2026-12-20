@@ -7,9 +7,26 @@
 ![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-purple)
 ![Docker](https://img.shields.io/badge/Sandbox-Air--Gapped%20Docker-2496ED)
 
-**Auto-SRE** is an event-driven, production-grade AI reliability system that intercepts unhandled runtime crashes, deduplicates crash storms in real time, extracts surgical AST-level code context, generates and self-corrects unified Git patches via a cyclic LangGraph agent, verifies every fix inside an **air-gapped Docker sandbox**, and opens verified GitHub Pull Requests with regression tests.
+**Auto-SRE** is an event-driven AI reliability system that intercepts unhandled runtime crashes, deduplicates crash storms in real time, extracts surgical AST-level code context, generates and self-corrects unified Git patches via a cyclic LangGraph agent, verifies every fix inside an **air-gapped Docker sandbox**, and opens verified GitHub Pull Requests with regression tests.
 
 ---
+
+## Incident console
+
+Launch with `make up` and open [the console](http://localhost:8080). The welcome screen uses a bundled recording of six deterministic fixture repairs collected in a separate local benchmark. The measurements describe local pytest and simulated PRs. They do not measure the connected model or a hosted service.
+
+Choose **Recorded demo**, enter the read-only value of `CONSOLE_KEY` from your environment and select **Connect to control plane**. The Compose default is `local-reader-only`. The browser keeps the key in memory until reload or disconnect. Without Compose set the key explicitly before starting Spring Boot. An empty key disables the console API.
+
+- Browse the 100 newest incidents. The dashboard refreshes every 15 seconds while visible. Rates reflect this window. The chart shows up to ten measurements.
+- Select a chart point or use **Next** to focus a repair. Open a row for step results, the latest proposed diff and a GitHub PR link when available. Check verification status before applying any proposed patch.
+- Search by file, exception or incident ID, filter by outcome, sort by duration and export the filtered table as CSV.
+- GET /api/v1/console returns a bounded summary. GET /api/v1/console/{id} loads the patch on demand. Both require X-Key, disable caching and omit raw traces and subprocess logs.
+
+### Hosting safely
+
+Use a dedicated Linux host with Compose v2 and Git. Copy .env.example to .env, restrict its permissions, set a random database password and console key, and configure the selected provider. Keep DRY_RUN_PR=true and SANDBOX_USE_LOCAL_FALLBACK=false. Run `make up`, check `docker compose ps` and tunnel port 8080 over SSH for private access. The console ships in the Spring Boot JAR. No Node server is needed.
+
+All published Compose ports bind to loopback. The console key covers only its two read endpoints. Legacy incident and job routes still require a private network. Do not expose them, the Docker daemon or database to the public internet. The Docker socket grants control over the host. Use isolated infrastructure for untrusted code. Keep secrets out of target repositories. Review patches and require CI before merging. `make down` preserves database volumes.
 
 ## System Architecture
 

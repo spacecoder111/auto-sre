@@ -17,7 +17,7 @@ up: build-sandbox
 	@echo "  Demo Target   : http://localhost:8001"
 
 down:
-	$(COMPOSE) down -v --remove-orphans
+	$(COMPOSE) down --remove-orphans
 
 logs:
 	$(COMPOSE) logs -f --tail=100
@@ -26,7 +26,8 @@ test-java:
 	cd control-plane && mvn -B test
 
 test-python:
-	pytest -v ai-worker/tests demo-target-app/tests
+	cd ai-worker && python -m pytest -v tests
+	cd demo-target-app && python -m pytest -v tests
 
 test: test-java test-python
 

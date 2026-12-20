@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en" data-control-plane>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Auto-SRE · Incident console</title>
+    <link rel="stylesheet" href="ui.css" />
+    <script defer src="cases.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#overview"
+          ><svg viewBox="0 0 36 36" width="36">
+            <rect width="36" height="36" rx="10" fill="#0a302c" />
+            <path
+              d="M5 19h7l4-10 5 18 4-10h6"
+              fill="none"
+              stroke="#68f4c4"
+              stroke-width="2.5"
+              stroke-linejoin="round"
+            /></svg
+          >Auto-SRE</a
+        >
+        <nav>
+          <a href="#overview">Overview</a><a href="#incidents">Incidents</a
+          ><a href="#benchmark">Benchmark</a>
+        </nav>
+        <button id="mode"><i></i><span>Recorded demo</span><b>⌄</b></button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="heading">
+        <div>
+          <h1>Incident overview</h1>
+          <p id="caption"></p>
+        </div>
+        <button id="export">
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="1.8"
+            fill="none"
+          >
+            <path d="M12 2v13m-5-5 5 5 5-5M4 15v6h16v-6" /></svg
+          >Export CSV
+        </button>
+      </div>
+      <p id="notice" role="status"></p>
+      <section id="stats"></section>
+      <div id="plots">
+        <section class="chart">
+          <div class="row">
+            <h2>Resolution time</h2>
+            <select id="metric" aria-label="Chart metric">
+              <option value="ms">Seconds</option>
+              <option value="attempts">Attempts</option>
+              <option value="tokens">Tokens</option>
+            </select>
+          </div>
+          <div id="graph"></div>
+        </section>
+        <section class="terminal">
+          <div class="row">
+            <h2><span>❯_</span> Repair replay</h2>
+            <button id="next" aria-label="Next incident">Next →</button>
+          </div>
+          <div id="stream"></div>
+          <button id="patch">Inspect patch →</button>
+        </section>
+      </div>
+      <section id="list">
+        <div class="row tools">
+          <h2>Incidents <small id="count"></small></h2>
+          <div class="filters">
+            <label
+              ><svg
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" /></svg
+              ><input
+                id="query"
+                aria-label="Search incidents"
+                placeholder="Search incidents…"
+                type="search" /></label
+            ><select id="filter" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="PR_OPENED">PR opened</option>
+              <option value="RUNNING">Running</option>
+              <option value="PENDING">Pending</option>
+              <option value="ESCALATED_HUMAN">Escalated</option>
+              <option value="FAILED">Failed</option>
+            </select>
+          </div>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Incident</th>
+                <th>Exception</th>
+                <th>Source file</th>
+                <th>Status</th>
+                <th>Attempts</th>
+                <th><button id="sort">Duration ↕</button></th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="notes" hidden></section>
+      <footer>Auto-SRE · Incident console <span id="foot"></span></footer>
+    </main>
+    <dialog>
+      <div class="row">
+        <h2 id="dt"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+  </body>
+</html>

@@ -67,3 +67,16 @@ def test_rejects_invalid_diff_before_running_pytest(tmp_path: Path) -> None:
     res = run_sandbox_verification(repo, patch_diff="not a diff", settings=settings)
     assert res.passed is False
     assert res.error_reason == "patch_apply_failed"
+
+
+def test_archive_omits_local_secrets(tmp_path: Path) -> None:
+    import io
+    import tarfile
+    from app.sandbox_runner import _build_workspace_tar
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git/config").write_text("credentials")
+    (tmp_path / ".env").write_text("key")
+    (tmp_path / "source.py").write_text("number = 42")
+    with tarfile.open(fileobj=io.BytesIO(_build_workspace_tar(tmp_path))) as tar:
+        assert tar.getnames() == ["source.py"]

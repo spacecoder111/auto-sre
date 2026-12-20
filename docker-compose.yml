@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-autosre}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autosre_secret}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -35,11 +35,12 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-autosre}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-autosre}
+      CONSOLE_KEY: ${CONSOLE_KEY:-local-reader-only}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-autosre_secret}
       AI_WORKER_URL: ${AI_WORKER_URL:-http://ai-worker:8000}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8000,http://localhost:8080}
     ports:
-      - "${CONTROL_PLANE_PORT:-8080}:8080"
+      - "127.0.0.1:${CONTROL_PLANE_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -75,7 +76,7 @@ services:
       DRY_RUN_PR: ${DRY_RUN_PR:-true}
       AUTO_SRE_WORKSPACE_DIR: ${AUTO_SRE_WORKSPACE_DIR:-/tmp/auto-sre-workspaces}
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./demo-target-app:/workspace/demo-target-app:ro
@@ -104,7 +105,7 @@ services:
       DEMO_REPO_BRANCH: ${DEMO_REPO_BRANCH:-main}
       INCIDENT_REPORTING_ENABLED: ${INCIDENT_REPORTING_ENABLED:-true}
     ports:
-      - "${DEMO_APP_PORT:-8001}:8001"
+      - "127.0.0.1:${DEMO_APP_PORT:-8001}:8001"
     depends_on:
       control-plane:
         condition: service_healthy

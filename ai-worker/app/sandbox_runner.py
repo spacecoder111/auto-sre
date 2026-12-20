@@ -15,6 +15,7 @@ import io
 import logging
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -71,6 +72,8 @@ def _build_workspace_tar(workspace_dir: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for item in workspace_dir.rglob("*"):
+            if ".git" in item.relative_to(workspace_dir).parts or item.name.startswith(".env"):
+                continue
             arcname = item.relative_to(workspace_dir).as_posix()
             tar.add(str(item), arcname=arcname, recursive=False)
     buf.seek(0)
@@ -99,6 +102,8 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
             working_dir="/app",
             volumes={volume_name: {"bind": "/app", "mode": "rw"}},
             network_mode="none",
+            pids_limit=64,
+            use_config_proxy=False,
             mem_limit=settings.sandbox_mem_limit,
             nano_cpus=settings.sandbox_nano_cpus,
             read_only=True,
@@ -176,6 +181,8 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
 
 def _run_local_subprocess(workspace_dir: Path, settings: Settings, command: list[str]) -> SandboxResult:
     """Explicit opt-in fallback for dev machines without Docker daemon."""
+    if command and command[0] == "python":
+        command = [sys.executable, *command[1:]]
     start = time.monotonic()
     try:
         proc = subprocess.run(
