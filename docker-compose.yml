@@ -1,0 +1,123 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: auto-sre-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-autosre}
+      POSTGRES_USER: ${POSTGRES_USER:-autosre}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autosre_secret}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-autosre} -d ${POSTGRES_DB:-autosre}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  sandbox-builder:
+    build:
+      context: ./ai-worker
+      dockerfile: sandbox.Dockerfile
+    image: auto-sre-sandbox:latest
+    container_name: auto-sre-sandbox-builder
+    command: ["python", "-c", "print('auto-sre-sandbox:latest image ready')"]
+    restart: "no"
+
+  control-plane:
+    build:
+      context: ./control-plane
+      dockerfile: Dockerfile
+    container_name: auto-sre-control-plane
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-autosre}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-autosre}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-autosre_secret}
+      AI_WORKER_URL: ${AI_WORKER_URL:-http://ai-worker:8000}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8000,http://localhost:8080}
+    ports:
+      - "${CONTROL_PLANE_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  ai-worker:
+    build:
+      context: ./ai-worker
+      dockerfile: Dockerfile
+    container_name: auto-sre-ai-worker
+    environment:
+      CONTROL_PLANE_URL: http://control-plane:8080
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.0}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-4096}
+      MAX_RETRIES: ${MAX_RETRIES:-3}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-auto-sre-sandbox:latest}
+      SANDBOX_TIMEOUT_SECONDS: ${SANDBOX_TIMEOUT_SECONDS:-30}
+      SANDBOX_MEM_LIMIT: ${SANDBOX_MEM_LIMIT:-512m}
+      SANDBOX_NANO_CPUS: ${SANDBOX_NANO_CPUS:-1000000000}
+      SANDBOX_USE_LOCAL_FALLBACK: ${SANDBOX_USE_LOCAL_FALLBACK:-false}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DRY_RUN_PR: ${DRY_RUN_PR:-true}
+      AUTO_SRE_WORKSPACE_DIR: ${AUTO_SRE_WORKSPACE_DIR:-/tmp/auto-sre-workspaces}
+    ports:
+      - "8000:8000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./demo-target-app:/workspace/demo-target-app:ro
+      - auto_sre_workspaces:/tmp/auto-sre-workspaces
+    depends_on:
+      control-plane:
+        condition: service_healthy
+      sandbox-builder:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  demo-target-app:
+    build:
+      context: ./demo-target-app
+      dockerfile: Dockerfile
+    container_name: auto-sre-demo-target
+    environment:
+      CONTROL_PLANE_URL: http://control-plane:8080
+      DEMO_REPO_URL: ${DEMO_REPO_URL:-/workspace/demo-target-app}
+      DEMO_REPO_BRANCH: ${DEMO_REPO_BRANCH:-main}
+      INCIDENT_REPORTING_ENABLED: ${INCIDENT_REPORTING_ENABLED:-true}
+    ports:
+      - "${DEMO_APP_PORT:-8001}:8001"
+    depends_on:
+      control-plane:
+        condition: service_healthy
+      ai-worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  auto_sre_workspaces:

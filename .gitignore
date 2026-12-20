@@ -1,0 +1,36 @@
+# Java / Maven
+control-plane/target/
+*.class
+*.jar
+*.war
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+.coverage
+htmlcov/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Auto-SRE runtime artifacts
+.auto-sre-workspaces/
+tmp/
+
+# IDEs / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

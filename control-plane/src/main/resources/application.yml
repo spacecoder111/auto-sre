@@ -1,0 +1,43 @@
+server:
+  port: ${CONTROL_PLANE_PORT:8080}
+
+spring:
+  application:
+    name: auto-sre-control-plane
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/autosre}
+    username: ${SPRING_DATASOURCE_USERNAME:autosre}
+    password: ${SPRING_DATASOURCE_PASSWORD:autosre_secret}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+
+autosre:
+  ai-worker:
+    base-url: ${AI_WORKER_URL:http://ai-worker:8000}
+    connect-timeout-ms: ${AI_WORKER_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_WORKER_READ_TIMEOUT_MS:15000}
+    max-dispatch-attempts: ${AI_WORKER_MAX_DISPATCH_ATTEMPTS:4}
+    initial-backoff-ms: ${AI_WORKER_INITIAL_BACKOFF_MS:500}
+    backoff-multiplier: ${AI_WORKER_BACKOFF_MULTIPLIER:2.0}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:8000,http://localhost:8080}

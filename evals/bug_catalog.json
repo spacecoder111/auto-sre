@@ -1,0 +1,81 @@
+[
+  {
+    "id": "bug-01-order-avg-price",
+    "module": "app/orders.py",
+    "expected_exception": "ZeroDivisionError",
+    "description": "Zero quantity in average unit price calculation",
+    "method": "POST",
+    "path": "/orders/average-unit-price",
+    "payload": {
+      "order_id": "ord-bench-001",
+      "total_amount": 150.0,
+      "quantity": 0
+    }
+  },
+  {
+    "id": "bug-02-order-shipping-tier",
+    "module": "app/orders.py",
+    "expected_exception": "KeyError",
+    "description": "Missing optional shipping_tier key in order metadata",
+    "method": "POST",
+    "path": "/orders/shipping-summary",
+    "payload": {
+      "order_id": "ord-bench-002",
+      "destination_country": "DE",
+      "metadata": {
+        "gift_wrap": true
+      }
+    }
+  },
+  {
+    "id": "bug-03-inventory-empty-batch",
+    "module": "app/inventory.py",
+    "expected_exception": "IndexError",
+    "description": "Selecting earliest batch from empty warehouse batch list",
+    "method": "POST",
+    "path": "/inventory/allocate-batch",
+    "payload": {
+      "sku": "SKU-EMPTY-003",
+      "warehouse_batches": []
+    }
+  },
+  {
+    "id": "bug-04-inventory-threshold-type",
+    "module": "app/inventory.py",
+    "expected_exception": "TypeError",
+    "description": "Comparing string reorder threshold against integer stock count",
+    "method": "POST",
+    "path": "/inventory/restock-check",
+    "payload": {
+      "sku": "SKU-ERP-004",
+      "current_stock": 12,
+      "reorder_threshold": "25"
+    }
+  },
+  {
+    "id": "bug-05-billing-null-promo",
+    "module": "app/billing.py",
+    "expected_exception": "AttributeError",
+    "description": "Calling .lower() on nullable promo_code during invoice calculation",
+    "method": "POST",
+    "path": "/billing/apply-promo",
+    "payload": {
+      "invoice_id": "inv-bench-005",
+      "subtotal": 240.0,
+      "promo_code": null
+    }
+  },
+  {
+    "id": "bug-06-billing-tax-override",
+    "module": "app/billing.py",
+    "expected_exception": "ValueError",
+    "description": "Malformed tax_override_rate string causing float conversion failure",
+    "method": "POST",
+    "path": "/billing/tax-override",
+    "payload": {
+      "invoice_id": "inv-bench-006",
+      "subtotal": 180.0,
+      "tax_override_rate": "N/A"
+    }
+  }
+]

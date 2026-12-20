@@ -1,0 +1,56 @@
+name: Auto-SRE CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  control-plane-test:
+    name: Control Plane (Java 21 / Maven)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: control-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run unit and integration tests
+        run: mvn -B test
+
+  python-services-test:
+    name: AI Worker & Demo App (Python 3.11 / pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ai-worker/requirements.txt
+          pip install -r demo-target-app/requirements.txt
+          pip install -r evals/requirements.txt
+      - name: Compile check
+        run: python -m compileall -q ai-worker/app demo-target-app/app evals
+      - name: Run AI Worker tests
+        run: pytest -v ai-worker/tests
+      - name: Run Demo Target App tests
+        run: pytest -v demo-target-app/tests
+
+  sandbox-build:
+    name: Verify Sandbox Docker Image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build auto-sre-sandbox:latest
+        run: docker build -t auto-sre-sandbox:latest -f ai-worker/sandbox.Dockerfile ai-worker
+      - name: Smoke test air-gapped sandbox
+        run: docker run --rm --network=none --memory=512m --cpus=1 --cap-drop=ALL --security-opt=no-new-privileges auto-sre-sandbox:latest pytest --version
