@@ -2,7 +2,10 @@ package com.autosre.controlplane.repository;
 
 import com.autosre.controlplane.model.Incident;
 import com.autosre.controlplane.model.IncidentStatus;
-import java.util.Collection;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,9 +17,16 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface IncidentRepository extends JpaRepository<Incident, UUID> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Incident> findByStackTraceHash(String stackTraceHash);
 
-    Optional<Incident> findByStackTraceHashAndStatusIn(String stackTraceHash, Collection<IncidentStatus> statuses);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Incident> findLockedById(UUID id);
+
+    @Transactional
+    @Modifying
+    @Query("update Incident i set i.status = ?2, i.updatedAt = ?3 where i.id = ?1 and i.status = 'PENDING'")
+    int transitionPending(UUID id, IncidentStatus status, java.time.OffsetDateTime updatedAt);
 
     @EntityGraph(attributePaths = {"agentRuns"})
     Optional<Incident> findWithRunsById(UUID id);

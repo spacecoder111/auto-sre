@@ -77,8 +77,9 @@ def build_base_chat_model(settings: Optional[Settings] = None) -> Any:
             "temperature": cfg.llm_temperature,
             "max_tokens": cfg.llm_max_tokens,
         }
-        if cfg.openai_base_url:
-            kwargs["base_url"] = cfg.openai_base_url
+        # Compose may export OPENAI_BASE_URL as an empty string. The SDK
+        # treats an empty environment value as an explicit endpoint.
+        kwargs["base_url"] = (cfg.openai_base_url or "").strip() or "https://api.openai.com/v1"
         return ChatOpenAI(**kwargs)
 
     raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.llm_provider!r}. Expected 'openai' or 'anthropic'.")

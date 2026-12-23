@@ -25,7 +25,13 @@ public class DeduplicationService {
     private static final Pattern WHITESPACE_PATTERN = Pattern.compile("\\s+");
 
     public String computeHash(String repoUrl, String exceptionType, String rawStackTrace) {
+        return computeHash(repoUrl, exceptionType, rawStackTrace, "main");
+    }
+
+    public String computeHash(String repoUrl, String exceptionType, String rawStackTrace, String branch) {
+        // Preserve existing main-branch keys. Git branch names are case sensitive.
         String normalizedRepo = normalizeToken(repoUrl);
+        if (!"main".equals(branch)) normalizedRepo += "\nbranch=" + branch;
         String normalizedException = normalizeToken(exceptionType);
         List<String> topFrames = extractNormalizedTopFrames(rawStackTrace, 3);
         String canonical = normalizedRepo + "|" + normalizedException + "|" + String.join("||", topFrames);

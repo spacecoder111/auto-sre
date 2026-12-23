@@ -15,6 +15,7 @@ import io
 import logging
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -71,6 +72,8 @@ def _build_workspace_tar(workspace_dir: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for item in workspace_dir.rglob("*"):
+            if any(part == ".git" or part.startswith(".env") for part in item.relative_to(workspace_dir).parts):
+                continue
             arcname = item.relative_to(workspace_dir).as_posix()
             tar.add(str(item), arcname=arcname, recursive=False)
     buf.seek(0)
@@ -82,12 +85,13 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
     from docker.errors import APIError, DockerException, ImageNotFound
     from requests.exceptions import ReadTimeout
 
-    client = docker.from_env()
+    client = None
     container = None
     volume = None
     start = time.monotonic()
 
     try:
+        client = docker.from_env()
         # Use an ephemeral named volume + put_archive so /app is the only writable mount
         # and execution works identically on host, Linux CI, macOS, and Windows Docker Desktop.
         volume_name = f"autosre-sbx-{uuid4().hex[:12]}"
@@ -99,6 +103,8 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
             working_dir="/app",
             volumes={volume_name: {"bind": "/app", "mode": "rw"}},
             network_mode="none",
+            pids_limit=64,
+            use_config_proxy=False,
             mem_limit=settings.sandbox_mem_limit,
             nano_cpus=settings.sandbox_nano_cpus,
             read_only=True,
@@ -172,10 +178,14 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
                 volume.remove(force=True)
             except Exception:
                 pass
+        if client is not None:
+            client.close()
 
 
 def _run_local_subprocess(workspace_dir: Path, settings: Settings, command: list[str]) -> SandboxResult:
     """Explicit opt-in fallback for dev machines without Docker daemon."""
+    if command and command[0] == "python":
+        command = [sys.executable, *command[1:]]
     start = time.monotonic()
     try:
         proc = subprocess.run(

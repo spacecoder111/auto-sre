@@ -17,10 +17,10 @@ def strip_markdown_fences(diff_text: str) -> str:
     """Remove accidental markdown code fences emitted around a unified diff."""
     if not diff_text:
         return ""
-    cleaned = diff_text.strip()
+    cleaned = diff_text.lstrip().rstrip("\r\n")
     match = _FENCE_RE.match(cleaned)
     if match:
-        cleaned = match.group(1).strip()
+        cleaned = match.group(1).strip("\r\n")
     return cleaned + ("\n" if cleaned else "")
 
 

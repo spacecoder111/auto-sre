@@ -1,7 +1,6 @@
 package com.autosre.controlplane.service;
 
 import com.autosre.controlplane.dto.WorkerHealJobRequest;
-import com.autosre.controlplane.model.Incident;
 import com.autosre.controlplane.model.IncidentStatus;
 import com.autosre.controlplane.repository.IncidentRepository;
 import java.util.UUID;
@@ -53,7 +52,7 @@ public class WorkerDispatchService {
                             .body(request)
                             .retrieve()
                             .toBodilessEntity();
-                    markStatus(incidentId, IncidentStatus.RUNNING, IncidentStatus.PENDING);
+                    incidentRepository.transitionPending(incidentId, IncidentStatus.RUNNING, java.time.OffsetDateTime.now());
                     log.info("Dispatched heal job to ai-worker on attempt {}/{}", attempt, maxDispatchAttempts);
                     return;
                 } catch (RestClientException ex) {
@@ -69,19 +68,10 @@ public class WorkerDispatchService {
                 }
             }
             log.error("Exhausted all {} dispatch attempts to ai-worker", maxDispatchAttempts);
-            markStatus(incidentId, IncidentStatus.FAILED, IncidentStatus.PENDING);
+            incidentRepository.transitionPending(incidentId, IncidentStatus.FAILED, java.time.OffsetDateTime.now());
         } finally {
             MDC.remove("incidentId");
         }
-    }
-
-    private void markStatus(UUID incidentId, IncidentStatus target, IncidentStatus expectedCurrent) {
-        incidentRepository.findById(incidentId).ifPresent(incident -> {
-            if (incident.getStatus() == expectedCurrent) {
-                incident.setStatus(target);
-                incidentRepository.save(incident);
-            }
-        });
     }
 
     private void sleepQuietly(long millis) {

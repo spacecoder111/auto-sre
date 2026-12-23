@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 def _ignore_git_copy(_dir: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in ("__pycache__", ".pytest_cache", ".venv", "venv")}
+    return {n for n in names if n.startswith(".env") or n in (".git", "__pycache__", ".pytest_cache", ".venv", "venv")}
 
 
 def _prepare_workspace(repo_url: str, branch: str, incident_id: UUID, base_dir: str) -> Path:
@@ -48,12 +48,11 @@ def _prepare_workspace(repo_url: str, branch: str, incident_id: UUID, base_dir: 
     local_candidate = Path(repo_url)
     if local_candidate.is_dir():
         shutil.copytree(local_candidate, target, ignore=_ignore_git_copy)
-        if not (target / ".git").exists():
-            subprocess.run(["git", "init", "-q"], cwd=str(target), check=True, timeout=15)
-            subprocess.run(["git", "config", "user.name", "Auto-SRE"], cwd=str(target), check=True, timeout=10)
-            subprocess.run(["git", "config", "user.email", "auto-sre@local"], cwd=str(target), check=True, timeout=10)
-            subprocess.run(["git", "add", "-A"], cwd=str(target), check=True, timeout=15)
-            subprocess.run(["git", "commit", "-q", "-m", "baseline"], cwd=str(target), check=True, timeout=15)
+        subprocess.run(["git", "init", "-q"], cwd=str(target), check=True, timeout=15)
+        subprocess.run(["git", "config", "user.name", "Auto-SRE"], cwd=str(target), check=True, timeout=10)
+        subprocess.run(["git", "config", "user.email", "auto-sre@local"], cwd=str(target), check=True, timeout=10)
+        subprocess.run(["git", "add", "-A"], cwd=str(target), check=True, timeout=15)
+        subprocess.run(["git", "commit", "-q", "-m", "baseline"], cwd=str(target), check=True, timeout=15)
         return target
 
     subprocess.run(
@@ -113,6 +112,8 @@ def build_auto_sre_graph(
                 state["repo_url"], state.get("branch", "main"), incident_id, cfg.auto_sre_workspace_dir
             )
             baseline = sandbox_fn(repo_path=workspace_path, patch_diff="", test_diff="", settings=cfg)
+            if baseline.error_reason in {"docker_error", "image_not_found", "invalid_repo_path", "timeout"}:
+                raise RuntimeError(baseline.stderr or baseline.error_reason)
             extracted = extract_context(
                 raw_stack_trace=state["raw_stack_trace"],
                 repo_root=workspace_path,
@@ -151,7 +152,7 @@ def build_auto_sre_graph(
                 sandbox_stderr=str(exc),
                 incident_status="FAILED",
             )
-            raise
+            return {"final_status": "FAILED"}
 
     def generate_patch(state: AutoSREState) -> dict[str, Any]:
         start = time.monotonic()
@@ -245,7 +246,7 @@ def build_auto_sre_graph(
         test_diff = state.get("regression_test_diff", "")
 
         fix_ok, clean_fix, fix_err = validate_unified_diff(fix_diff, allow_empty=False)
-        test_ok, clean_test, test_err = validate_unified_diff(test_diff, allow_empty=True)
+        test_ok, clean_test, test_err = validate_unified_diff(test_diff, allow_empty=False)
 
         if not fix_ok or not test_ok:
             stderr = "\n".join(filter(None, [
@@ -308,20 +309,33 @@ def build_auto_sre_graph(
         start = time.monotonic()
         incident_id = state["incident_id"]
         attempt = int(state.get("attempt", 1))
-        pr_result = pr_fn(
-            incident_id=incident_id,
-            repo_url=state["repo_url"],
-            base_branch=state.get("branch", "main"),
-            repo_path=state["workspace_path"],
-            exception_type=state["exception_type"],
-            root_cause=state.get("root_cause_analysis", "Resolved runtime exception."),
-            confidence_score=float(state.get("confidence_score", 0.0)),
-            fix_unified_diff=state.get("fix_unified_diff", ""),
-            regression_test_diff=state.get("regression_test_diff", ""),
-            attempt_count=attempt,
-            sandbox_stdout=state.get("sandbox_stdout", ""),
-            settings=cfg,
-        )
+        try:
+            pr_result = pr_fn(
+                incident_id=incident_id,
+                repo_url=state["repo_url"],
+                base_branch=state.get("branch", "main"),
+                repo_path=state["workspace_path"],
+                exception_type=state["exception_type"],
+                root_cause=state.get("root_cause_analysis", "Resolved runtime exception."),
+                confidence_score=float(state.get("confidence_score", 0.0)),
+                fix_unified_diff=state.get("fix_unified_diff", ""),
+                regression_test_diff=state.get("regression_test_diff", ""),
+                attempt_count=attempt,
+                sandbox_stdout=state.get("sandbox_stdout", ""),
+                settings=cfg,
+            )
+        except Exception as exc:
+            logger.exception("PR creation failed", extra={"incident_id": str(incident_id)})
+            control_plane.record_step(
+                incident_id=incident_id,
+                step_name="PR_CREATE",
+                attempt_number=attempt,
+                passed=False,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                sandbox_stderr=str(exc),
+                incident_status="FAILED",
+            )
+            return {"final_status": "FAILED"}
         duration_ms = int((time.monotonic() - start) * 1000)
         total_elapsed_ms = int((time.monotonic() - state.get("started_at_monotonic", start)) * 1000)
         control_plane.record_step(
@@ -383,7 +397,11 @@ def build_auto_sre_graph(
     graph.add_node("escalate_human", escalate_human)
 
     graph.set_entry_point("locate_context")
-    graph.add_edge("locate_context", "generate_patch")
+    graph.add_conditional_edges(
+        "locate_context",
+        lambda state: "stop" if state.get("final_status") == "FAILED" else "patch",
+        {"stop": END, "patch": "generate_patch"},
+    )
     graph.add_edge("generate_patch", "verify_in_sandbox")
     graph.add_conditional_edges(
         "verify_in_sandbox",

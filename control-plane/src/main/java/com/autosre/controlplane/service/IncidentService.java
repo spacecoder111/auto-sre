@@ -24,7 +24,10 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -41,16 +44,19 @@ public class IncidentService {
             IncidentStatus.RUNNING,
             IncidentStatus.PR_OPENED);
 
+    private final JdbcTemplate db;
     private final IncidentRepository incidentRepository;
     private final AgentRunRepository agentRunRepository;
     private final DeduplicationService deduplicationService;
     private final WorkerDispatchService workerDispatchService;
 
     public IncidentService(
+            JdbcTemplate db,
             IncidentRepository incidentRepository,
             AgentRunRepository agentRunRepository,
             DeduplicationService deduplicationService,
             WorkerDispatchService workerDispatchService) {
+        this.db = db;
         this.incidentRepository = incidentRepository;
         this.agentRunRepository = agentRunRepository;
         this.deduplicationService = deduplicationService;
@@ -63,14 +69,24 @@ public class IncidentService {
     public IngestResult ingestIncident(CreateIncidentRequest request) {
         String branch = request.resolvedBranch();
         String hash = deduplicationService.computeHash(
-                request.repoUrl(), request.exceptionType(), request.rawStackTrace());
+                request.repoUrl(), request.exceptionType(), request.rawStackTrace(), branch);
 
         MDC.put("stackTraceHash", hash);
         try {
-            Optional<Incident> activeExisting = incidentRepository.findByStackTraceHashAndStatusIn(
-                    hash, DEDUP_ACTIVE_STATUSES);
-            if (activeExisting.isPresent()) {
-                Incident existing = activeExisting.get();
+            // A row lock alone cannot serialize simultaneous first reports of a new hash.
+            // PostgreSQL releases this transaction-scoped lock on both commit and rollback.
+            db.execute((ConnectionCallback<Void>) connection -> {
+                if ("PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) {
+                    try (var statement = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
+                        statement.setLong(1, Long.parseUnsignedLong(hash.substring(0, 16), 16));
+                        statement.execute();
+                    }
+                }
+                return null;
+            });
+            Optional<Incident> match = incidentRepository.findByStackTraceHash(hash);
+            if (match.isPresent() && DEDUP_ACTIVE_STATUSES.contains(match.get().getStatus())) {
+                Incident existing = match.get();
                 existing.setDeduplicatedHits(existing.getDeduplicatedHits() + 1);
                 incidentRepository.save(existing);
                 log.info(
@@ -83,10 +99,9 @@ public class IncidentService {
 
             // If a previously FAILED/ESCALATED_HUMAN incident shares the exact hash,
             // reopen it in place to keep the UNIQUE constraint intact while retrying.
-            Optional<Incident> inactiveExisting = incidentRepository.findByStackTraceHash(hash);
             Incident incident;
-            if (inactiveExisting.isPresent()) {
-                incident = inactiveExisting.get();
+            if (match.isPresent()) {
+                incident = match.get();
                 incident.setStatus(IncidentStatus.PENDING);
                 incident.setRawStackTrace(request.rawStackTrace());
                 incident.setBranch(branch);
@@ -104,15 +119,7 @@ public class IncidentService {
                 incident.setExceptionType(request.exceptionType().trim());
                 incident.setRawStackTrace(request.rawStackTrace());
                 incident.setStatus(IncidentStatus.PENDING);
-                try {
-                    incident = incidentRepository.saveAndFlush(incident);
-                } catch (DataIntegrityViolationException race) {
-                    Incident concurrent = incidentRepository.findByStackTraceHash(hash)
-                            .orElseThrow(() -> race);
-                    concurrent.setDeduplicatedHits(concurrent.getDeduplicatedHits() + 1);
-                    incidentRepository.save(concurrent);
-                    return new IngestResult(IncidentResponse.from(concurrent, true), true);
-                }
+                incident = incidentRepository.saveAndFlush(incident);
             }
 
             WorkerHealJobRequest job = new WorkerHealJobRequest(
@@ -121,7 +128,12 @@ public class IncidentService {
                     incident.getBranch(),
                     incident.getExceptionType(),
                     incident.getRawStackTrace());
-            workerDispatchService.dispatchHealJob(job);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    workerDispatchService.dispatchHealJob(job);
+                }
+            });
 
             log.info("Accepted new incident {} for autonomous healing", incident.getId());
             return new IngestResult(IncidentResponse.from(incident, false), false);
@@ -132,7 +144,7 @@ public class IncidentService {
 
     @Transactional
     public AgentRunResponse recordAgentRun(UUID incidentId, AgentRunCallbackRequest request) {
-        Incident incident = incidentRepository.findById(incidentId)
+        Incident incident = incidentRepository.findLockedById(incidentId)
                 .orElseThrow(() -> new IncidentNotFoundException(incidentId));
 
         AgentRun run = new AgentRun();

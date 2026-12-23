@@ -167,3 +167,29 @@ def test_escalates_to_human_after_max_retries(tmp_path: Path) -> None:
     assert result["attempt"] == 3
     assert llm.call_count == 3
     assert any(c.get("incident_status") == "ESCALATED_HUMAN" for c in cp.calls)
+
+
+def test_unavailable_sandbox_stops_before_generation(tmp_path: Path) -> None:
+    cp = RecordingControlPlane()
+    llm = SequenceLLM([])
+    graph = build_auto_sre_graph(
+        workspace_preparer=lambda *_: tmp_path,
+        sandbox_fn=lambda **_: SandboxResult(passed=False, exit_code=1, error_reason="docker_error"),
+        llm_factory=lambda: llm,
+        cp_client=cp,
+    )
+    result = graph.invoke(dict(incident_id=uuid4(), repo_url="fixture", raw_stack_trace="trace",
+                               exception_type="ZeroDivisionError"))
+    assert result["final_status"] == "FAILED"
+    assert llm.call_count == 0
+    assert len(cp.calls) == 1 and cp.calls[0]["incident_status"] == "FAILED"
+
+
+def test_blank_compose_base_url_uses_default_endpoint(monkeypatch) -> None:
+    from app.config import build_base_chat_model
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "")
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    model = build_base_chat_model(Settings(openai_api_key="test", llm_provider="openai"))
+    assert str(model.root_client.base_url).rstrip("/") == "https://api.openai.com/v1"
