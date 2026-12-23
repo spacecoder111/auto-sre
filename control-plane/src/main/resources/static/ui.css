@@ -526,3 +526,31 @@ dialog a {
     height: 170px;
   }
 }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+}
+button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+dialog, #stats article {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  article svg { display: none; }
+}
+@media (max-width: 520px) {
+  .heading { flex-direction: column; }
+  .actions { justify-content: start; }
+  .chart .row, .terminal .row { flex-wrap: wrap; }
+  nav { gap: 0; justify-content: space-between; }
+  #mode { padding-inline: 9px; gap: 6px; }
+  .filters { flex-wrap: wrap; }
+  .filters label { flex-basis: 130px; }
+  #stats strong { font-size: 22px; }
+}

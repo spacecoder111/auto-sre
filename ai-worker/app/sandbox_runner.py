@@ -72,7 +72,7 @@ def _build_workspace_tar(workspace_dir: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
         for item in workspace_dir.rglob("*"):
-            if ".git" in item.relative_to(workspace_dir).parts or item.name.startswith(".env"):
+            if any(part == ".git" or part.startswith(".env") for part in item.relative_to(workspace_dir).parts):
                 continue
             arcname = item.relative_to(workspace_dir).as_posix()
             tar.add(str(item), arcname=arcname, recursive=False)
@@ -85,12 +85,13 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
     from docker.errors import APIError, DockerException, ImageNotFound
     from requests.exceptions import ReadTimeout
 
-    client = docker.from_env()
+    client = None
     container = None
     volume = None
     start = time.monotonic()
 
     try:
+        client = docker.from_env()
         # Use an ephemeral named volume + put_archive so /app is the only writable mount
         # and execution works identically on host, Linux CI, macOS, and Windows Docker Desktop.
         volume_name = f"autosre-sbx-{uuid4().hex[:12]}"
@@ -177,6 +178,8 @@ def _run_in_docker(workspace_dir: Path, settings: Settings, command: list[str]) 
                 volume.remove(force=True)
             except Exception:
                 pass
+        if client is not None:
+            client.close()
 
 
 def _run_local_subprocess(workspace_dir: Path, settings: Settings, command: list[str]) -> SandboxResult:

@@ -17,10 +17,22 @@ Launch with `make up` and open [the console](http://localhost:8080). The welcome
 
 Choose **Recorded demo**, enter the read-only value of `CONSOLE_KEY` from your environment and select **Connect to control plane**. The Compose default is `local-reader-only`. The browser keeps the key in memory until reload or disconnect. Without Compose set the key explicitly before starting Spring Boot. An empty key disables the console API.
 
-- Browse the 100 newest incidents. The dashboard refreshes every 15 seconds while visible. Rates reflect this window. The chart shows up to ten measurements.
+- Browse the 100 newest incidents. The dashboard refreshes every 15 seconds while visible and when you return to the tab. Select **Refresh** to update immediately. Rates reflect this window. The chart shows up to ten measurements.
 - Select a chart point or use **Next** to focus a repair. Open a row for step results, the latest proposed diff and a GitHub PR link when available. Check verification status before applying any proposed patch.
-- Search by file, exception or incident ID, filter by outcome, sort by duration and export the filtered table as CSV.
+- Search by branch, file, exception or incident ID, filter by outcome, sort by duration and export the filtered table as CSV.
 - GET /api/v1/console returns a bounded summary. GET /api/v1/console/{id} loads the patch on demand. Both require X-Key, disable caching and omit raw traces and subprocess logs.
+
+**Local fix** means the worker committed a verified change in its own workspace. The original checkout stays unchanged. The console exports this outcome as `LOCAL_FIX`. The legacy incident API still uses `PR_OPENED` with a local URL. A dry run still needs a configured model to generate new patches. Only the bundled recording works without one.
+
+### Browser checks
+
+Run these commands from the repository root in a Python virtual environment. The test uses the actual static files and simulated API responses, including connection failures. It needs no database or keys.
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+python tests/console_smoke.py
+```
 
 ### Hosting safely
 
@@ -99,7 +111,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Execution Isolation** | Ephemeral air-gapped Docker container (`network_mode="none"`, `512m`, `1 CPU`, `cap_drop=["ALL"]`, `no-new-privileges`, `30s` hard kill) | Executing LLM-generated patches on the worker host risks secret exfiltration, fork bombs, filesystem corruption, and cross-run state bleed. Pre-baking dependencies into `auto-sre-sandbox:latest` keeps cold start under 1 second with zero internet access. |
 | **Context Extraction** | Python `ast` slicer capturing enclosing function/class, module imports/constants, and 1-hop repo helper definitions (with line-window fallback for non-Python files) | Naive vector RAG drags in semantically similar but irrelevant files while missing exact helper signatures. Surgical AST slicing maximizes signal-to-token ratio, reduces hallucinated imports, and keeps prompts deterministic and cheap. |
-| **Crash-Storm Control** | SHA-256 hash of `repo_url + exception_type + normalized_top_3_frames` (stripping memory addresses, UUIDs, timestamps, and external line offsets) | During a production outage, thousands of identical 500s fire per second. Without idempotent deduplication, each request would trigger a redundant LLM loop, blowing up token spend and opening duplicate PRs. Returning `HTTP 200 OK` with `deduplicated: true` collapses storms to a single run. |
+| **Crash-Storm Control** | SHA-256 hash of `repo_url + branch + exception_type + normalized_top_3_frames` (stripping memory addresses, UUIDs, timestamps, and external line offsets) | During a production outage, thousands of identical 500s fire per second. Without idempotent deduplication, each request would trigger a redundant LLM loop, blowing up token spend and opening duplicate PRs. Returning `HTTP 200 OK` with `deduplicated: true` collapses storms to a single run. |
 | **Self-Correction Loop** | Cyclic LangGraph state machine passing previous `patch_diff` + `sandbox_stderr` back into `generate_patch` up to `MAX_RETRIES=3` | Single-shot code generation frequently misses edge cases, diff hunk offsets, or test assertions. Grounded compiler/pytest feedback turns `Pass@1` failures into verified `Pass@3` fixes before escalating to humans. |
 | **Dual-Plane Architecture** | Java 21 / Spring Boot 3.4 Control Plane + Python 3.11 / LangGraph AI Worker | Separates durable transactional state, Flyway-managed schema migrations, deduplication, and metrics (where JVM/Spring excels) from AST parsing, Docker SDK orchestration, and LLM tooling (where Python excels). |
 

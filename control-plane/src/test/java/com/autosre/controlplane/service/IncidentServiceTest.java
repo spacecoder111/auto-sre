@@ -3,6 +3,7 @@ package com.autosre.controlplane.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 
 import com.autosre.controlplane.dto.AgentRunCallbackRequest;
@@ -11,6 +12,7 @@ import com.autosre.controlplane.dto.IncidentStatsResponse;
 import com.autosre.controlplane.model.AgentStepName;
 import com.autosre.controlplane.model.IncidentStatus;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -51,7 +53,21 @@ class IncidentServiceTest {
         assertThat(second.deduplicated()).isTrue();
         assertThat(second.response().id()).isEqualTo(first.response().id());
         assertThat(second.response().deduplicatedHits()).isEqualTo(1);
+        verifyNoInteractions(workerDispatchService);
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        incidentService.deleteAllIncidents();
         verify(workerDispatchService, times(1)).dispatchHealJob(any());
+    }
+
+    @Test
+    void keepsDifferentBranchesSeparateAndSkipsRolledBackDispatch() {
+        var first = incidentService.ingestIncident(new CreateIncidentRequest("repo", "Feature", "Error", "trace"));
+        var second = incidentService.ingestIncident(new CreateIncidentRequest("repo", "feature", "Error", "trace"));
+        assertThat(second.response().id()).isNotEqualTo(first.response().id());
+        TestTransaction.flagForRollback();
+        TestTransaction.end();
+        verifyNoInteractions(workerDispatchService);
     }
 
     @Test

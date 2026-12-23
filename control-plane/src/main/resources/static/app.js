@@ -9,8 +9,13 @@ let key = "",
   selected = 0,
   displayed = [],
   direction = 0,
-  serial = 0;
+  serial = 0,
+  session = 0,
+  loading = false;
+const outcome = (r) => r.status === "PR_OPENED" && (!key || r.local_fix)
+  ? "LOCAL_FIX" : r.status;
 const statusName = {
+  LOCAL_FIX: "Local fix",
   PR_OPENED: "PR opened",
   PENDING: "Pending",
   RUNNING: "Running",
@@ -39,6 +44,7 @@ function render() {
   }[page];
   $("#plots").hidden = page === "incidents";
   $("#notes").hidden = page !== "benchmark";
+  $("#refresh").hidden = !key;
   $("#mode span").textContent = key ? "Connected" : "Recorded demo";
   $("#caption").textContent = key
     ? "Control plane · Latest 100 incidents · Refreshes every 15s"
@@ -66,7 +72,7 @@ function render() {
       "#8355ce",
       "#f2ecff",
     ],
-    [key ? "PRs opened" : "Local PRs", ok.length, "#be6b18", "#fff1de"],
+    ["Verified repairs", ok.length, "#be6b18", "#fff1de"],
   ];
   $("#stats").innerHTML = metrics
     .map(
@@ -91,7 +97,7 @@ function render() {
     rate(3) +
     " &nbsp; / &nbsp; Tokens · " +
     data.reduce((n, r) => n + r.tokens, 0) +
-    "</p><p>Pass rates count repairs reaching PR opened within the attempt limit. Average time includes successful repairs only.</p>" +
+    "</p><p>Pass rates count verified local fixes and GitHub PRs within the attempt limit. Average time includes successful repairs only.</p>" +
     (key
       ? ""
       : "<p>Six known crashes were replayed with deterministic proposals and local pytest. The tests ran outside Docker. Each fix produced a local Git bundle. These results measure the workflow, not model accuracy.</p>");
@@ -100,17 +106,21 @@ function render() {
   stream();
 }
 function table() {
+  const focused = document.activeElement?.dataset.id;
   const q = $("#query").value.trim().toLowerCase(),
     f = $("#filter").value;
   displayed = data.filter(
     (r) =>
-      (!f || r.status === f) &&
-      [r.id, r.path, r.file, r.error].join(" ").toLowerCase().includes(q),
+      (!f || outcome(r) === f) &&
+      [r.id, r.path, r.file, r.error, r.branch].join(" ").toLowerCase().includes(q),
   );
   if (direction)
     displayed.sort(
-      (a, b) => direction * ((a.ms ?? Infinity) - (b.ms ?? Infinity)),
+      (a, b) => a.ms == null || b.ms == null
+        ? Number(a.ms == null) - Number(b.ms == null)
+        : direction * (a.ms - b.ms),
     );
+  $("#export").disabled = !displayed.length;
   $("#count").textContent = displayed.length;
   $("tbody").innerHTML =
     displayed
@@ -125,7 +135,7 @@ function table() {
           '</td><td><span class="pill ' +
           (success(r) ? "ok" : /FAILED|ESCALATED/.test(r.status) ? "bad" : "") +
           '">' +
-          esc(statusName[r.status]) +
+          esc(statusName[outcome(r)]) +
           "</span></td><td>" +
           r.attempts +
           "</td><td>" +
@@ -134,7 +144,11 @@ function table() {
       )
       .join("") || '<tr><td colspan="7">No matching incidents.</td></tr>';
   document.querySelectorAll("tbody tr").forEach((tr, i) => {
-    if (displayed[i]) tr.onclick = () => inspect(displayed[i]);
+    if (!displayed[i]) return;
+    tr.onclick = () => inspect(displayed[i]);
+    tr.querySelector("button").dataset.id = displayed[i].id;
+    if (displayed[i].id === focused)
+      tr.querySelector("button").focus({preventScroll: true});
   });
 }
 function chart() {
@@ -150,8 +164,8 @@ function chart() {
     return;
   }
   const v = rows.map((r) => (m === "ms" ? r.ms / 1000 : r[m])),
-    w = Math.max(260, $("#graph").clientWidth),
-    h = w < 480 ? 170 : 202;
+    w = Math.max(210, $("#graph").clientWidth),
+    h = $("#graph svg")?.clientHeight || (matchMedia("(max-width: 720px)").matches ? 170 : 202);
   const min =
     m === "ms" ? Math.max(0, Math.floor(Math.min(...v) * 2) / 2 - 0.5) : 0;
   const step = Math.max(
@@ -227,7 +241,10 @@ function chart() {
       stream();
     };
     el.onkeydown = (e) => {
-      if (e.key === "Enter") el.click();
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.onclick();
+      }
     };
   });
 }
@@ -247,7 +264,7 @@ function stream() {
         r.path ? "POST " + r.path + " → 500" : "Branch: " + r.branch,
         r.file || "Awaiting context",
         r.attempts + " patch attempt(s)",
-        success(r) ? "Tests passed · " + time(r.ms) : statusName[r.status],
+        success(r) ? "Tests passed · " + time(r.ms) : statusName[outcome(r)],
       ]
         .map(
           (x, i) =>
@@ -286,6 +303,8 @@ async function inspect(r) {
   try {
     const detail = key ? await api("/" + encodeURIComponent(r.id), key) : r;
     if (id !== serial || !modal.open) return;
+    if (key) r = {...r, ...detail,
+      local_fix: /^(file|local):/.test(detail.pr_url) || r.local_fix};
     const changes = detail.diff?.trim() || "No patch available yet.";
     const link = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(
       detail.pr_url,
@@ -301,14 +320,17 @@ async function inspect(r) {
         " · " +
         time(r.ms) +
         " · " +
-        esc(statusName[r.status]) +
+        esc(statusName[outcome(r)]) +
         "</p>" +
         (key
-          ? detail.steps
+          ? "<p>Branch " + esc(r.branch) + " · Duplicate reports " + esc(r.duplicates) +
+            (r.created ? " · " + esc(new Date(r.created).toLocaleString()) : "") + "</p>" +
+            (r.local_fix ? "<p>Local dry run. No GitHub PR was created.</p>" : "") +
+            detail.steps
               .map(
                 (s) =>
                   "<p>" +
-                  esc(s.step_name) +
+                  "Attempt " + esc(s.attempt_number) + " · " + esc(s.step_name) +
                   " · " +
                   (s.passed ? "Passed" : "Failed") +
                   " · " +
@@ -342,7 +364,7 @@ async function inspect(r) {
     if ($("#save"))
       $("#save").onclick = () => download(r.id + ".diff", detail.diff);
   } catch (e) {
-    if (id === serial) show("Unable to load repair", esc(e.message));
+    if (id === serial && modal.open) show("Unable to load repair", esc(e.message));
   }
 }
 function download(name, content) {
@@ -363,8 +385,8 @@ $("#export").onclick = () => {
           .map(
             (k) =>
               '"' +
-              String(r[k] ?? "")
-                .replace(/^([=+@\-\t\r])/, "'$1")
+              String(k === "status" ? outcome(r) : r[k] ?? "")
+                .replace(/^(?=\s*[=+@-]|[\t\r\n])/, "'")
                 .replaceAll('"', '""') +
               '"',
           )
@@ -373,6 +395,17 @@ $("#export").onclick = () => {
     ].join("\r\n"),
   );
 };
+function changeSource(k, rows) {
+  session++;
+  key = k;
+  data = rows;
+  selected = 0;
+  loading = false;
+  $("#refresh").disabled = false;
+  $("#query").value = $("#filter").value = $("#notice").textContent = "";
+  modal.close();
+  render();
+}
 $("#mode").onclick = () => {
   show(
     "Data source",
@@ -385,31 +418,27 @@ $("#mode").onclick = () => {
   );
   if ($("#learn")) $("#learn").onclick = () => modal.close();
   if ($("#disconnect"))
-    $("#disconnect").onclick = () => {
-      key = "";
-      data = cases;
-      $("#notice").textContent = "";
-      modal.close();
-      render();
-    };
+    $("#disconnect").onclick = () => changeSource("", cases);
   if ($("form"))
     $("form").onsubmit = async (e) => {
       e.preventDefault();
-      let k = $("form input").value;
+      const k = $("form input").value.trim();
       const form = e.target;
+      if (form.querySelector("button").disabled) return;
+      form.querySelector("button").disabled = true;
       try {
         const rows = await api("", k);
         if (!form.isConnected || !modal.open) return;
-        key = k;
-        data = rows;
-        modal.close();
-        render();
+        if (!Array.isArray(rows)) throw Error("Unexpected console response.");
+        changeSource(k, rows);
       } catch (err) {
+        form.querySelector("button").disabled = false;
         form.querySelector("p").textContent = err.message;
       }
     };
 };
 modal.onclose = () => {
+  if (modal.open) return;
   serial++;
   $("#content").replaceChildren();
 };
@@ -428,19 +457,27 @@ $("#sort").onclick = () => {
 $("#metric").onchange = chart;
 window.onhashchange = render;
 window.onresize = chart;
-setInterval(async () => {
-  let k = key;
-  if (!k || document.hidden) return;
+async function refresh() {
+  if (!key || loading || document.hidden) return;
+  const current = session;
+  loading = $("#refresh").disabled = true;
   try {
-    let rows = await api("", k);
-    if (k === key) {
-      data = rows;
-      $("#notice").textContent = "";
-      render();
-    }
-  } catch (e) {
-    if (k === key)
-      $("#notice").textContent = "Showing last snapshot. " + e.message;
+    const rows = await api("", key);
+    if (current !== session) return;
+    if (!Array.isArray(rows)) throw Error("Unexpected console response.");
+    const selectedId = data[selected]?.id;
+    selected = Math.max(0, rows.findIndex(r => r.id === selectedId));
+    data = rows;
+    $("#notice").textContent = "";
+    render();
+  } catch (err) {
+    if (current === session)
+      $("#notice").textContent = "Showing last snapshot. " + err.message;
+  } finally {
+    if (current === session) loading = $("#refresh").disabled = false;
   }
-}, 15000);
+}
+$("#refresh").onclick = refresh;
+document.addEventListener("visibilitychange", refresh);
+setInterval(refresh, 15000);
 render();

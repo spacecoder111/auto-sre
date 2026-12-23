@@ -52,7 +52,9 @@ def _format_pr_body(
     attempt_count: int,
     sandbox_stdout: str,
     confidence_score: float,
+    local_verification: bool,
 ) -> str:
+    runner = "local pytest subprocess" if local_verification else "Docker sandbox with networking disabled"
     files_md = "\n".join(f"- `{f}`" for f in files_changed) or "- (none listed)"
     trimmed_stdout = (sandbox_stdout or "").strip()[-4000:]
     return f"""## Auto-SRE Autonomous Hotfix
@@ -68,13 +70,13 @@ def _format_pr_body(
 ### Files Changed
 {files_md}
 
-### Air-Gapped Sandbox Verification (`pytest -v --tb=short`)
+### Verification (`pytest -v --tb=short`)
 ```text
 {trimmed_stdout}
 ```
 
 ---
-*Generated and verified autonomously by [Auto-SRE](https://github.com/spacecoder111/auto-sre) inside an air-gapped Docker sandbox (`network_mode=none`).*
+*Generated and verified autonomously by [Auto-SRE](https://github.com/spacecoder111/auto-sre) using a {runner}.*
 """
 
 
@@ -134,6 +136,7 @@ def create_fix_pull_request(
         attempt_count=attempt_count,
         sandbox_stdout=sandbox_stdout,
         confidence_score=confidence_score,
+        local_verification=cfg.sandbox_use_local_fallback,
     )
 
     # Persist diff artifact alongside workspace for inspection in DRY_RUN_PR mode
@@ -149,7 +152,7 @@ def create_fix_pull_request(
     if use_real_github:
         from github import Auth, Github
 
-        _run_git(workspace, ["push", "--force", "origin", branch_name])
+        _run_git(workspace, ["push", "origin", branch_name])
         gh = Github(auth=Auth.Token(cfg.github_token or ""))
         gh_repo = gh.get_repo(slug or "")
         pr = gh_repo.create_pull(

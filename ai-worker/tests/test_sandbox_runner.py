@@ -77,6 +77,20 @@ def test_archive_omits_local_secrets(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git/config").write_text("credentials")
     (tmp_path / ".env").write_text("key")
+    (tmp_path / ".env.private").mkdir()
+    (tmp_path / ".env.private" / "nested").write_text("secret")
     (tmp_path / "source.py").write_text("number = 42")
     with tarfile.open(fileobj=io.BytesIO(_build_workspace_tar(tmp_path))) as tar:
         assert tar.getnames() == ["source.py"]
+
+
+def test_unreachable_docker_daemon_returns_failure(tmp_path: Path, monkeypatch) -> None:
+    import docker
+    from app.sandbox_runner import _run_in_docker
+
+    def unavailable():
+        raise docker.errors.DockerException("offline")
+
+    monkeypatch.setattr(docker, "from_env", unavailable)
+    result = _run_in_docker(tmp_path, Settings(), ["pytest"])
+    assert not result.passed and result.error_reason == "docker_error"

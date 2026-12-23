@@ -36,6 +36,8 @@
           <h1>Incident overview</h1>
           <p id="caption"></p>
         </div>
+        <div class="actions">
+        <button id="refresh" hidden>Refresh</button>
         <button id="export">
           <svg
             width="17"
@@ -48,6 +50,7 @@
             <path d="M12 2v13m-5-5 5 5 5-5M4 15v6h16v-6" /></svg
           >Export CSV
         </button>
+        </div>
       </div>
       <p id="notice" role="status"></p>
       <section id="stats"></section>
@@ -94,6 +97,7 @@
                 type="search" /></label
             ><select id="filter" aria-label="Filter by status">
               <option value="">All statuses</option>
+              <option value="LOCAL_FIX">Local fix</option>
               <option value="PR_OPENED">PR opened</option>
               <option value="RUNNING">Running</option>
               <option value="PENDING">Pending</option>
@@ -122,7 +126,7 @@
       <section id="notes" hidden></section>
       <footer>Auto-SRE · Incident console <span id="foot"></span></footer>
     </main>
-    <dialog>
+    <dialog aria-labelledby="dt">
       <div class="row">
         <h2 id="dt"></h2>
         <button id="close" aria-label="Close">×</button>

@@ -59,3 +59,9 @@ def test_rejects_missing_hunk_header() -> None:
 
 def test_extract_modified_files() -> None:
     assert extract_modified_files(VALID_DIFF) == ["app/orders.py"]
+
+
+def test_preserves_blank_context_line_at_end_of_hunk() -> None:
+    patch = VALID_DIFF + " \n"
+    assert strip_markdown_fences(patch) == patch
+    assert strip_markdown_fences(f"```diff\n{patch}```") == patch
